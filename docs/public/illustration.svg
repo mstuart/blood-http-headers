@@ -1,0 +1,104 @@
+<svg fill="none" viewBox="0 0 580 408" xmlns="http://www.w3.org/2000/svg">
+  <title>An HTTP response broken into field names and values</title>
+  <defs>
+    <pattern height="5" id="shade" patternUnits="userSpaceOnUse" width="5">
+      <path d="m-1 1 2-2m-2 7L6-1m-2 7 2-2" stroke="#181d28" stroke-width="1" />
+    </pattern>
+    <pattern height="5" id="ink" patternUnits="userSpaceOnUse" width="5">
+      <circle cx="2" cy="2" fill="#222838" r="1.1" />
+    </pattern>
+    <g id="plus" stroke="#898987" stroke-width="1.3">
+      <path d="M-6 0H6M0-6V6" />
+    </g>
+  </defs>
+  <g stroke="#99988f" stroke-dasharray="5 5" stroke-width="1">
+    <path d="M24 265 504 25M53 380 553 130M34 136 505 372M151 29 554 230" />
+  </g>
+  <use href="#plus" x="49" y="65" />
+  <use href="#plus" x="523" y="328" />
+  <use href="#plus" x="40" y="341" />
+  <use href="#plus" x="540" y="55" />
+  <g stroke="#262b2a" stroke-linejoin="round" stroke-width="1.7">
+    <path
+      d="M88 123V311M466 53V267M151 151V351M528 92V285"
+      stroke="#828787"
+      stroke-dasharray="5 5"
+    />
+    <g transform="translate(293 300) matrix(.95 -.29 .8 .49 0 0)">
+      <rect
+        fill="url(#ink)"
+        height="100"
+        rx="10"
+        stroke="none"
+        width="350"
+        x="-175"
+        y="-48"
+      />
+    </g>
+    <g transform="translate(73 315) skewY(-11)">
+      <path d="M0 0 45-34H415L370 0Z" fill="#f2f5ef" />
+      <path d="M0 0 45-34H415L370 0Z" fill="url(#shade)" opacity=".4" />
+      <path d="M370 0 415-34V31L370 65Z" fill="#e0e7dc" />
+      <path d="M370 0 415-34V31L370 65Z" fill="url(#shade)" />
+      <rect fill="#fffff9" height="65" width="370" />
+      <path d="M173 0v65" stroke="#142924" />
+      <g
+        fill="#142924"
+        font-family="monospace"
+        font-size="18"
+        font-weight="bold"
+        stroke="none"
+      >
+        <text x="16" y="39">Retry-After</text>
+        <text x="190" y="39">60</text>
+      </g>
+      <g stroke="#142924" stroke-width="2.2" transform="translate(340 25)">
+        <circle cx="7" cy="7" r="10" />
+        <path d="M7 0v7l5 3" />
+      </g>
+      <path d="M40-16h33m7 0h12M334-16h38" stroke-width="3" />
+    </g>
+    <g transform="translate(111 220) skewY(-11)">
+      <path d="M0 0 45-34H415L370 0Z" fill="#6ed9bb" />
+      <path d="M0 0 45-34H415L370 0Z" fill="url(#ink)" opacity=".4" />
+      <path d="M370 0 415-34V31L370 65Z" fill="#e0e7dc" />
+      <path d="M370 0 415-34V31L370 65Z" fill="url(#shade)" />
+      <rect fill="#008568" height="65" width="370" />
+      <path d="M173 0v65" stroke="#fff" />
+      <g
+        fill="#fff"
+        font-family="monospace"
+        font-size="18"
+        font-weight="bold"
+        stroke="none"
+      >
+        <text x="16" y="39">Cache-Control</text>
+        <text x="190" y="39">max-age=300</text>
+      </g>
+      <g stroke="#fff" stroke-width="2.2" transform="translate(340 25)">
+        <path d="M0 5l6 6L18-3" />
+      </g>
+      <path d="M40-16h33m7 0h12M334-16h38" stroke-width="3" />
+    </g>
+    <g transform="translate(73 125) skewY(-11)">
+      <path d="M0 0 45-34H415L370 0Z" fill="#f2f5ef" />
+      <path d="M0 0 45-34H415L370 0Z" fill="url(#shade)" opacity=".4" />
+      <path d="M370 0 415-34V31L370 65Z" fill="#e0e7dc" />
+      <path d="M370 0 415-34V31L370 65Z" fill="url(#shade)" />
+      <rect fill="#fffff9" height="65" width="370" />
+      <path d="M173 0v65" stroke="#142924" />
+      <g
+        fill="#142924"
+        font-family="monospace"
+        font-size="18"
+        font-weight="bold"
+        stroke="none"
+      >
+        <text x="16" y="39">Content-Type</text>
+        <text x="190" y="39">application/json</text>
+      </g>
+      <g stroke="#142924" stroke-width="2.2" transform="translate(340 25)"></g>
+      <path d="M40-16h33m7 0h12M334-16h38" stroke-width="3" />
+    </g>
+  </g>
+</svg>

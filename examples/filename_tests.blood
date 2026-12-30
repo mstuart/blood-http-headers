@@ -1,0 +1,8 @@
+namespace examples
+
+test "round-trip a Unicode filename" {
+    let value = httpheaders.attachment("café.txt")?
+    let parsed = httpheaders.parse_content_disposition(value)?
+    assert parsed.kind == "attachment"
+    assert parsed.filename()? == .Some("café.txt")
+}

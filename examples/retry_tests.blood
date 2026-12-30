@@ -1,0 +1,7 @@
+namespace examples
+
+test "compute a delay with an explicit clock" {
+    let retry = httpheaders.parse_retry_after("Sun, 06 Nov 1994 08:49:37 GMT")?
+    let now = httpheaders.parse_http_date("Sun, 06 Nov 1994 08:49:07 GMT")?
+    assert retry.delay(now) == 30u64
+}

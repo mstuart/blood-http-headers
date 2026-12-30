@@ -1,0 +1,50 @@
+namespace httpheaders
+
+test "HTTP dates cover the Unix epoch, leap days and the full four-digit year range" {
+    assert format_http_date(0)? == "Thu, 01 Jan 1970 00:00:00 GMT"
+    assert format_http_date(-1)? == "Wed, 31 Dec 1969 23:59:59 GMT"
+    assert parse_http_date("\tSun, 06 Nov 1994 08:49:37 GMT ")? == 784111777
+    assert parse_http_date("Tue, 29 Feb 2000 00:00:00 GMT")? == 951782400
+    assert format_http_date(-62167219200)? == "Sat, 01 Jan 0000 00:00:00 GMT"
+    assert format_http_date(253402300799)? == "Fri, 31 Dec 9999 23:59:59 GMT"
+    for seconds in [-62167219200i64, -86401, -86400, -86399, -1, 0, 1, 2147483648, 253402300799] {
+        assert parse_http_date(format_http_date(seconds)?)? == seconds
+    }
+}
+
+test "HTTP dates reject inconsistent weekdays, bad calendar and clock values" {
+    for bad in ["Sun, 29 Feb 1900 00:00:00 GMT", "Mon, 06 Nov 1994 08:49:37 GMT",
+        "sun, 06 Nov 1994 08:49:37 GMT", "Sun, 06 nov 1994 08:49:37 GMT", "Sun, 06 Nov 1994 08:49:37 UTC",
+        "Sun, 06 Nov 1994 24:00:00 GMT", "Sun, 06 Nov 1994 08:60:00 GMT", "Sun, 06 Nov 1994 08:49:60 GMT",
+        "Sun, 06 Nov 1994 08.49:37 GMT", "Sun, 06 Nov 1994 08:49:37 GMT\r\n",
+        "Sun, 00 Nov 1994 08:49:37 GMT", "Sun, 32 Nov 1994 08:49:37 GMT", "Sun, 06 Nov 19é 08:49:37 GMT",
+        "Sun, 06 Nov 19+4 08:49:37 GMT", "Sun Nov  6 08:49:37 1994", "Sunday, 06-Nov-94 08:49:37 GMT"] {
+        assert (try parse_http_date(bad)) is .Err(_)
+    }
+    assert (try format_http_date(-62167219201)) is .Err(.InvalidDate)
+    assert (try format_http_date(253402300800)) is .Err(.InvalidDate)
+}
+
+test "Retry-After computes delays using caller-supplied Unix seconds" {
+    let instant = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let retry = parse_retry_after(instant)?
+    assert retry == .Date(784111777)
+    assert retry.format()? == instant
+    assert retry.delay(784111777) == 0
+    assert retry.delay(784111778) == 0
+    assert retry.delay(784111757) == 20
+    assert retry.delay(-1) == 784111778
+    assert RetryAfter.Date(9223372036854775807).delay(-9223372036854775808) == 18446744073709551615
+    let delay = parse_retry_after("\t00120 ")?
+    assert delay == .Delay(120)
+    assert delay.delay(1820000000) == 120
+    assert delay.format()? == "120"
+    assert parse_retry_after("18446744073709551615")? == .Delay(18446744073709551615)
+}
+
+test "Retry-After rejects signs, fractional seconds, overflow and non-date formats" {
+    for bad in ["", "+1", "-1", "1.0", "1s", "1e3", "1 2", "0xff", "18446744073709551616",
+        "0\n", "2026-12-01", "Fri, 31 Dec 1999 23:59:59 +0000"] {
+        assert (try parse_retry_after(bad)) is .Err(_)
+    }
+}

@@ -1,0 +1,229 @@
+namespace httpheaders
+
+/// Parameters retain wire order and decoded quoted pairs. Extended values
+/// such as filename* retain their charset and percent encoding.
+@derive(std.Eq, std.Show)
+pub struct Parameter {
+    pub name: str,
+    pub value: str,
+}
+
+@derive(std.Eq, std.Show)
+pub struct ContentType {
+    pub media_type: str,
+    pub params: Vec<Parameter> = [],
+}
+
+@derive(std.Eq, std.Show)
+pub struct ContentDisposition {
+    pub kind: str,
+    pub params: Vec<Parameter> = [],
+}
+
+priv fn lookup_param(params: [Parameter], name: str) -> Option<str> {
+    for param in params {
+        if param.name.eq_ignore_ascii_case(name) { return .Some(param.value.clone()) }
+    }
+    .None
+}
+
+/// Return a copy of a parameter value by case-insensitive name.
+pub fn ContentType.param(media: ContentType, name: str) -> Option<str> {
+    lookup_param(media.params, name)
+}
+
+/// Return a copy of the unquoted parameter. Use filename() to decode filename*.
+pub fn ContentDisposition.param(disposition: ContentDisposition, name: str) -> Option<str> {
+    lookup_param(disposition.params, name)
+}
+
+priv fn check_disposition_param(name: str, value: str, quoted: bool) fails { Error } {
+    if name == "filename*" {
+        if quoted { fail .InvalidFilename }
+        let _ = decode_filename(value)?
+    } else if name.starts_with("filename*") {
+        // RFC 2231 continuations are not HTTP extended parameters.
+        fail .InvalidFilename
+    } else if name == "filename" {
+        check_filename(value)?
+    }
+}
+
+priv fn read_params(raw: [u8], start: u64, disposition: bool) -> Vec<Parameter> fails { Error } {
+    let params: Vec<Parameter> = []
+    let seen = Map.new<str, bool>()
+    let at = start
+    skip_space(raw, mut at)
+    while at < raw.len() {
+        if raw[at] != ';' { fail .InvalidParameter }
+        at += 1
+        skip_space(raw, mut at)
+        // RFC 9110 §5.6.6 makes the parameter after a semicolon optional.
+        // Content-Disposition uses a separate grammar (RFC 6266 §4.1).
+        if !disposition && (at == raw.len() || raw[at] == ';') { continue }
+        let name = std.text.ascii_lower_str(read_token(raw, mut at)?)
+        if seen.contains(name) { fail .DuplicateParameter }
+        seen.insert(name.clone(), true)
+        if disposition { skip_space(raw, mut at) }
+        if at == raw.len() || raw[at] != '=' { fail .InvalidParameter }
+        at += 1
+        if disposition { skip_space(raw, mut at) }
+        let quoted = at < raw.len() && raw[at] == '"'
+        let value = read_value(raw, mut at)?
+        if disposition { check_disposition_param(name, value, quoted)? }
+        params.push(Parameter { name, value })
+        skip_space(raw, mut at)
+    }
+    params
+}
+
+priv fn push_params(mut out: str, params: [Parameter], disposition: bool) fails { Error } {
+    let seen = Map.new<str, bool>()
+    for param in params {
+        if param.name.len() > MAX_FIELD_BYTES || param.value.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+        if !valid_token(param.name) { fail .InvalidToken }
+        let name = std.text.ascii_lower_str(param.name)
+        if seen.contains(name) { fail .DuplicateParameter }
+        if disposition { check_disposition_param(name, param.value, false)? }
+        out.push("; ")
+        out.push(name)
+        out.push("=")
+        push_value(mut out, param.value, disposition && name == "filename")?
+        seen.insert(name, true)
+    }
+}
+
+priv fn media_name(raw: [u8], mut at: u64) -> str fails { Error } {
+    let kind = read_token(raw, mut at)?
+    if at == raw.len() || raw[at] != '/' { fail .InvalidMediaType }
+    at += 1
+    let subtype = read_token(raw, mut at)?
+    if kind == "*" || subtype == "*" { fail .InvalidMediaType }
+    std.text.ascii_lower_str("$kind/$subtype")
+}
+
+/// Parse a concrete Content-Type with unique case-insensitive parameters.
+/// Skip empty slots and require name=value without spaces around the equals
+/// sign (RFC 9110 section 5.6.6).
+pub fn parse_content_type(value: str) -> ContentType fails { Error } {
+    check_field(value)?
+    let at = 0u64
+    skip_space(value, mut at)
+    let media_type = media_name(value, mut at)?
+    let params = read_params(value, at, false)?
+    ContentType { media_type, params }
+}
+
+/// Validate and serialize, quoting parameter values as needed.
+pub fn ContentType.format(media: ContentType) -> str fails { Error } {
+    check_field(media.media_type)?
+    let at = 0u64
+    let out = media_name(media.media_type, mut at)?
+    if at != media.media_type.len() { fail .InvalidMediaType }
+    push_params(mut out, media.params, false)?
+    out
+}
+
+/// Parse a response Content-Disposition, validating UTF-8 filename* eagerly.
+pub fn parse_content_disposition(value: str) -> ContentDisposition fails { Error } {
+    check_field(value)?
+    let at = 0u64
+    skip_space(value, mut at)
+    let kind = std.text.ascii_lower_str(read_token(value, mut at)?)
+    let params = read_params(value, at, true)?
+    ContentDisposition { kind, params }
+}
+
+/// Format a disposition with quoted filename and unquoted extended filename*.
+pub fn ContentDisposition.format(disposition: ContentDisposition) -> str fails { Error } {
+    check_field(disposition.kind)?
+    if !valid_token(disposition.kind) { fail .InvalidToken }
+    let out = std.text.ascii_lower_str(disposition.kind)
+    push_params(mut out, disposition.params, true)?
+    out
+}
+
+/// Return the suggested filename, preferring filename* to filename regardless
+/// of order. The result is untrusted metadata and can contain path components.
+pub fn ContentDisposition.filename(disposition: ContentDisposition) -> Option<str> fails { Error } {
+    if disposition.param("filename*") is .Some(value) {
+        return .Some(decode_filename(value)?)
+    }
+    let plain = disposition.param("filename")
+    if plain is .Some(name) { check_filename(name)? }
+    plain
+}
+
+priv fn check_filename(value: str) fails { Error } {
+    if value.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+    for c in value.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { fail .InvalidFilename }
+    }
+}
+
+priv fn attr_char(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || std.bytes.find_byte_opt(r#"!#$&+-.^_`|~"#, b) is .Some(_)
+}
+
+priv fn nibble(b: u8) -> u8 fails { Error } {
+    if b >= '0' && b <= '9' { return b - 48 }
+    if b >= 'A' && b <= 'F' { return b - 55 }
+    if b >= 'a' && b <= 'f' { return b - 87 }
+    fail .InvalidFilename
+}
+
+priv fn decode_filename(value: str) -> str fails { Error } {
+    if value.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+    let parts = std.text.splitn(value, "'", 3)
+    if parts.len() != 3 || !parts[0].eq_ignore_ascii_case("UTF-8") { fail .InvalidFilename }
+    if !parts[1].is_empty() && !valid_language_tag(parts[1]) { fail .InvalidFilename }
+    let raw: [u8] = parts[2]
+    let out = std.bytes.Bytes.new()
+    let at = 0u64
+    while at < raw.len() {
+        let b = raw[at]
+        at += 1
+        if b == '%' {
+            if at + 2 > raw.len() { fail .InvalidFilename }
+            b = nibble(raw[at])? * 16 + nibble(raw[at + 1])?
+            at += 2
+        } else if !attr_char(b) {
+            fail .InvalidFilename
+        }
+        out.push_byte(b)
+    }
+    let name = try { out.into_str()? } catch { _ => fail .InvalidFilename }
+    check_filename(name)?
+    name
+}
+
+/// Build an attachment field from a nonempty basename. Use quoted filename
+/// for ASCII and RFC 8187 UTF-8 filename* for non-ASCII.
+pub fn attachment(filename: str) -> str fails { Error } {
+    check_filename(filename)?
+    if filename.is_empty() || filename == "." || filename == ".." ||
+        filename.contains("/") || filename.contains("\\") || filename.contains(":") {
+        fail .InvalidFilename
+    }
+    let raw: [u8] = filename
+    let ascii = true
+    for b in raw {
+        if b > 127 { ascii = false }
+    }
+    if ascii {
+        let out: str = "attachment; filename="
+        push_value(mut out, filename, true)?
+        return out
+    }
+    let out: str = "attachment; filename*=UTF-8''"
+    for b in raw {
+        if attr_char(b) {
+            out.push_ascii(std.text.Ascii(b))
+        } else {
+            out.push("%")
+            out.push_hex_u64_upper(b.to_u64(), 2)
+        }
+        if out.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+    }
+    out
+}

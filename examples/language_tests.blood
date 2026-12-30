@@ -1,0 +1,8 @@
+namespace examples
+
+test "keep an excluded language" {
+    let choices = httpheaders.parse_accept_language("fr-CA, en;q=0.8, *;q=0")?
+    assert choices[0].range == "fr-ca"
+    assert choices[1].quality == 800u64
+    assert choices[2].quality == 0u64
+}

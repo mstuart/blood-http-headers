@@ -1,0 +1,56 @@
+namespace httpheaders
+
+test "Cache-Control retains quoted commas, extensions and flag presence" {
+    let line = ",\tPrivate=\"Set-Cookie, X-Token\", max-AGE=\"60\", no-transform,, X=\"a,\\\"b\", empty=\"\","
+    let cache = parse_cache_control(line)?
+    assert cache.directives.len() == 5
+    assert cache.has("NO-transform")
+    assert !cache.has("no-store")
+    assert cache.value("No-transform") == .None
+    assert cache.value("PRIVATE") == .Some("Set-Cookie, X-Token")
+    assert cache.value("X") == .Some("a,\"b")
+    assert cache.value("empty") == .Some("")
+    assert cache.max_age()? == .Some(60)
+    let formatted = cache.format()?
+    assert formatted == "private=\"Set-Cookie, X-Token\", max-age=60, no-transform, x=\"a,\\\"b\", empty=\"\""
+    assert parse_cache_control(formatted)? == cache
+}
+
+test "Cache-Control supports request and response lifetimes" {
+    let request = parse_cache_control("max-stale, only-if-cached, min-fresh=10")?
+    assert request.max_age()? == .None
+    assert request.has("max-stale")
+    let response = parse_cache_control("max-age=0, s-maxage=20, stale-while-revalidate=15, no-cache=X-Token")?
+    assert response.max_age()? == .Some(0)
+    assert response.value("s-maxage") == .Some("20")
+    assert response.format()?.contains("no-cache=\"X-Token\"")
+    assert parse_cache_control("max-stale=0")?.value("max-stale") == .Some("0")
+}
+
+test "Cache-Control rejects duplicate directives and malformed values" {
+    for bad in ["", " , ,", "max-age=0, Max-Age=30", "no-store, no-store", "max-age", "max-age=+1",
+        "s-maxage=-1", "max-stale=1.5", "min-fresh=\"\"", "max-age=18446744073709551616",
+        "max-age =30", "max-age= 10", "no-cache=\"a, b:c\"", "private=\"\"", "no-store=1",
+        "public=true", "immutable=yes", "x=missing space", "x=\"broken", "x=", "x=\"a\nb\""] {
+        assert (try parse_cache_control(bad)) is .Err(_)
+    }
+}
+
+test "manual max-age respects the byte limit even with leading zeros" {
+    let zeros = std.text.repeat("0", MAX_FIELD_BYTES)
+    let cache = CacheControl { directives: [Directive { name: "max-age", value: .Some(zeros.clone()) }] }
+    assert cache.max_age()? == .Some(0)
+    cache.directives[0].value = .Some("${zeros}0")
+    assert (try cache.max_age()) is .Err(.FieldTooLong)
+}
+
+test "Cache-Control validates manually constructed directives" {
+    let cache = CacheControl { directives: [Directive { name: "Max-Age", value: .Some("10") }] }
+    assert cache.format()? == "max-age=10"
+    cache.directives.push(Directive { name: "max-age", value: .Some("20") })
+    assert (try cache.format()) is .Err(.InvalidCacheControl)
+    assert (try cache.max_age()) is .Err(.InvalidCacheControl)
+    cache.directives[1].name = "x"
+    cache.directives[1].value = .Some("ok\r\nEvil: nope")
+    assert (try cache.format()) is .Err(.InvalidControl)
+}

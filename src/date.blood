@@ -1,0 +1,94 @@
+namespace httpheaders
+
+priv fn date_number(raw: [u8]) -> i64 fails { Error } {
+    let n = 0i64
+    for b in raw {
+        if b < '0' || b > '9' { fail .InvalidDate }
+        n = n * 10 + (b - 48).to_i64()
+    }
+    n
+}
+
+priv fn date_month(raw: [u8]) -> std.time.Month fails { Error } {
+    let name = try { std.bytes.to_str(raw)? } catch { _ => fail .InvalidDate }
+    for i in 1u8..=12u8 {
+        let month = std.time.Month(i)
+        if name == std.time.month_short(month) { return month }
+    }
+    fail .InvalidDate
+}
+
+/// Parse IMF-fixdate into whole Unix seconds, checking the weekday, calendar,
+/// case-sensitive English names and GMT zone. Leap seconds are unsupported.
+pub fn parse_http_date(value: str) -> i64 fails { Error } {
+    check_field(value)?
+    let field = std.text.trim_view(value)
+    let raw: [u8] = field
+    if raw.len() != 29 { fail .InvalidDate }
+    let .Some(day) = std.time.Day.check(date_number(raw[5..7])?.to_u8()) else { fail .InvalidDate }
+    let month = date_month(raw[8..11])?
+    let year = date_number(raw[12..16])?.to_i32()
+    let date = try { std.time.date(year, month, day)? } catch { _ => fail .InvalidDate }
+    let hour = date_number(raw[17..19])?
+    let minute = date_number(raw[20..22])?
+    let second = date_number(raw[23..25])?
+    let seconds = std.time.days_from_civil(date) * 86400 + hour * 3600 + minute * 60 + second
+    // Canonical comparison checks delimiters and weekday, and rejects times
+    // that would carry into the next minute, hour or day.
+    if format_http_date(seconds)? != field { fail .InvalidDate }
+    seconds
+}
+
+/// Format whole Unix seconds for years 0000 through 9999, inclusive.
+pub fn format_http_date(seconds: i64) -> str fails { Error } {
+    if seconds < -62167219200 || seconds > 253402300799 { fail .InvalidDate }
+    // Use floor division at the UTC day boundary, including before 1970.
+    let within = ((seconds % 86400) + 86400) % 86400
+    let date = std.time.civil_from_days((seconds - within) / 86400)
+    let time = std.time.TimeOfDay {
+        hour: std.time.Hour((within / 3600).to_u8()),
+        minute: std.time.Minute(((within / 60) % 60).to_u8()),
+        second: std.time.Second((within % 60).to_u8()),
+        nano: 0,
+    }
+    std.time.format_civil(std.time.DateTime { date, time }, "%a, %d %b %Y %T GMT")
+}
+
+/// Retry-After expressed in seconds relative to receipt or as an absolute
+/// date in Unix seconds. The caller supplies the clock for delay calculations.
+@derive(Copy, std.Eq, std.Show)
+pub enum RetryAfter {
+    Delay(u64),
+    Date(i64),
+}
+
+/// Reject signs, fractions and overflowing delay values.
+pub fn parse_retry_after(value: str) -> RetryAfter fails { Error } {
+    check_field(value)?
+    let field = std.text.trim_view(value)
+    if field.contains(",") { return .Date(parse_http_date(field)?) }
+    .Delay(decimal(field, .InvalidDelay)?)
+}
+
+/// Render the selected form of Retry-After.
+pub fn RetryAfter.format(retry: RetryAfter) -> str fails { Error } {
+    match retry {
+        .Delay(seconds) => "$seconds",
+        .Date(seconds) => format_http_date(seconds)?,
+    }
+}
+
+/// Return zero for an elapsed date. The positive difference fits u64 even
+/// for a caller-supplied clock at the opposite extreme of the i64 range.
+pub fn RetryAfter.delay(retry: RetryAfter, now_seconds: i64) -> u64 {
+    match retry {
+        .Delay(seconds) => seconds,
+        .Date(seconds) => {
+            if seconds <= now_seconds { return 0 }
+            if seconds >= 0 && now_seconds < 0 {
+                return seconds.to_u64() + (-(now_seconds + 1)).to_u64() + 1
+            }
+            (seconds - now_seconds).to_u64()
+        },
+    }
+}

@@ -1,0 +1,124 @@
+namespace httpheaders
+
+/// A Cache-Control directive. None represents a flag. A quoted empty string
+/// is distinct from an absent argument.
+@derive(std.Eq, std.Show)
+pub struct Directive {
+    pub name: str,
+    pub value: Option<str> = .None,
+}
+
+@derive(std.Eq, std.Show)
+pub struct CacheControl {
+    pub directives: Vec<Directive> = [],
+}
+
+/// Test whether a directive occurs, with or without an argument.
+pub fn CacheControl.has(cache: CacheControl, name: str) -> bool {
+    for item in cache.directives {
+        if item.name.eq_ignore_ascii_case(name) { return true }
+    }
+    false
+}
+
+/// Return a copy of a directive argument. Check has() to distinguish a flag
+/// from a missing directive.
+pub fn CacheControl.value(cache: CacheControl, name: str) -> Option<str> {
+    for item in cache.directives {
+        if item.name.eq_ignore_ascii_case(name) { return item.value.clone() }
+    }
+    .None
+}
+
+/// Read max-age in seconds. Reject duplicate or malformed manual entries.
+pub fn CacheControl.max_age(cache: CacheControl) -> Option<u64> fails { Error } {
+    let age: Option<u64> = .None
+    for item in cache.directives {
+        if !item.name.eq_ignore_ascii_case("max-age") { continue }
+        if age is .Some(_) { fail .InvalidCacheControl }
+        let .Some(value) = item.value else { fail .InvalidCacheControl }
+        check_field(value)?
+        age = .Some(decimal(value, .InvalidCacheControl)?)
+    }
+    age
+}
+
+priv fn field_list(name: str) -> bool {
+    name == "no-cache" || name == "private"
+}
+
+priv fn check_directive(name: str, arg: Option<str>) fails { Error } {
+    let seconds = name == "max-age" || name == "s-maxage" || name == "min-fresh" ||
+        name == "stale-while-revalidate" || name == "stale-if-error"
+    let .Some(value) = arg else {
+        if seconds { fail .InvalidCacheControl }
+        return
+    }
+    check_field(value)?
+    if seconds || name == "max-stale" {
+        let _ = decimal(value, .InvalidCacheControl)?
+    } else if field_list(name) {
+        for field in std.text.split_views(value, ",") {
+            if !valid_token(std.text.trim_view(field)) { fail .InvalidCacheControl }
+        }
+    } else if name == "no-store" || name == "no-transform" || name == "only-if-cached" ||
+        name == "public" || name == "must-revalidate" || name == "must-understand" ||
+        name == "proxy-revalidate" || name == "immutable" {
+        fail .InvalidCacheControl
+    }
+}
+
+/// Parse Cache-Control in wire order. Reject duplicates instead of selecting
+/// one of several conflicting cache lifetimes. Unknown extensions are retained.
+pub fn parse_cache_control(value: str) -> CacheControl fails { Error } {
+    check_field(value)?
+    let raw: [u8] = value
+    let cache = CacheControl {}
+    let seen = Map.new<str, bool>()
+    let at = 0u64
+    while at < raw.len() {
+        skip_space(raw, mut at)
+        if at == raw.len() { break }
+        if raw[at] == ',' {
+            at += 1
+            continue
+        }
+        let name = std.text.ascii_lower_str(read_token(raw, mut at)?)
+        if seen.contains(name) { fail .InvalidCacheControl }
+        seen.insert(name.clone(), true)
+        let arg: Option<str> = .None
+        if at < raw.len() && raw[at] == '=' {
+            at += 1
+            arg = .Some(read_value(raw, mut at)?)
+        }
+        check_directive(name, arg)?
+        cache.directives.push(Directive { name, value: arg })
+        skip_space(raw, mut at)
+        if at < raw.len() && raw[at] != ',' { fail .InvalidCacheControl }
+    }
+    if cache.directives.is_empty() { fail .InvalidCacheControl }
+    cache
+}
+
+/// Validate directives and format field-name lists as quoted strings.
+pub fn CacheControl.format(cache: CacheControl) -> str fails { Error } {
+    if cache.directives.is_empty() { fail .InvalidCacheControl }
+    let out: str = ""
+    let seen = Map.new<str, bool>()
+    for item in cache.directives {
+        if item.name.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+        if !valid_token(item.name) { fail .InvalidToken }
+        let name = std.text.ascii_lower_str(item.name)
+        if seen.contains(name) { fail .InvalidCacheControl }
+        check_directive(name, item.value)?
+        if !out.is_empty() { out.push(", ") }
+        out.push(name)
+        if item.value is .Some(value) {
+            out.push("=")
+            push_value(mut out, value, field_list(name))?
+        }
+        if out.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+        seen.insert(name, true)
+    }
+    out
+}

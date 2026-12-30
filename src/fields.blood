@@ -1,0 +1,108 @@
+/// Pure codecs for individual HTTP field values.
+namespace httpheaders
+
+/// Limits apply to one input or output field value in bytes.
+pub const MAX_FIELD_BYTES: u64 = 16384
+
+/// Failure reasons never include header contents.
+@derive(Copy, std.Eq, std.Show)
+pub enum Error {
+    FieldTooLong,
+    InvalidControl,
+    InvalidToken,
+    InvalidQuotedString,
+    InvalidParameter,
+    DuplicateParameter,
+    InvalidMediaType,
+    InvalidFilename,
+    InvalidLanguage,
+    InvalidQuality,
+    InvalidVary,
+    InvalidRange,
+    InvalidDate,
+    InvalidDelay,
+    InvalidCacheControl,
+    InvalidLink,
+}
+
+priv fn check_field(value: str) fails { Error } {
+    if value.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+    let raw: [u8] = value
+    for b in raw {
+        if (b < 32 && b != '\t') || b == 127 { fail .InvalidControl }
+    }
+}
+
+priv fn skip_space(raw: [u8], mut at: u64) {
+    while at < raw.len() && (raw[at] == ' ' || raw[at] == '\t') { at += 1 }
+}
+
+priv fn token_end(raw: [u8], start: u64) -> u64 {
+    let at = start
+    while at < raw.len() {
+        let b = raw[at]
+        if !std.text.is_ascii_alnum(b) && std.bytes.find_byte_opt(r#"!#$%&'*+-.^_`|~"#, b) is .None { break }
+        at += 1
+    }
+    at
+}
+
+priv fn valid_token(value: str) -> bool {
+    !value.is_empty() && token_end(value, 0) == value.len()
+}
+
+priv fn read_token(raw: [u8], mut at: u64) -> str fails { Error } {
+    let start = at
+    at = token_end(raw, start)
+    if at == start { fail .InvalidToken }
+    try { std.bytes.to_str(raw[start..at])? } catch { _ => fail .InvalidToken }
+}
+
+// Call check_field first. Quoted pairs consume one octet, including an escaped
+// quote or backslash. A closing quote leaves the cursor at the next separator.
+priv fn read_value(raw: [u8], mut at: u64) -> str fails { Error } {
+    if at == raw.len() || raw[at] != '"' { return read_token(raw, mut at)? }
+    at += 1
+    let out = std.bytes.Bytes.new()
+    while at < raw.len() {
+        let b = raw[at]
+        at += 1
+        if b == '"' {
+            return try { out.into_str()? } catch { _ => fail .InvalidQuotedString }
+        }
+        if b == '\\' {
+            if at == raw.len() { fail .InvalidQuotedString }
+            b = raw[at]
+            at += 1
+        }
+        out.push_byte(b)
+    }
+    fail .InvalidQuotedString
+}
+
+priv fn push_value(mut out: str, value: str, quote: bool) fails { Error } {
+    check_field(value)?
+    if !quote && valid_token(value) {
+        out.push(value)
+    } else {
+        out.push("\"")
+        let raw: [u8] = value
+        let start = 0u64
+        while start < raw.len() {
+            let end = std.bytes.find_byte2(raw, start, raw.len(), 34u8, 92u8)
+            out.push(value[start..end])
+            if end == raw.len() { break }
+            out.push("\\")
+            out.push(value[end..end + 1])
+            start = end + 1
+        }
+        out.push("\"")
+    }
+    if out.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+}
+
+priv fn decimal(value: str, bad: Error) -> u64 fails { Error } {
+    let raw: [u8] = value
+    if raw.len() == 0 || raw[0] < '0' || raw[0] > '9' { fail bad }
+    try { std.text.parse_u64(value)? } catch { _ => fail bad }
+}

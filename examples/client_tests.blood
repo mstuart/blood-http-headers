@@ -1,0 +1,24 @@
+namespace examples
+
+test "inspect the media type on an HTTP response" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let fields = http.ClientHeaders.new()
+        fields.set("Content-Type", "application/json; charset=utf-8")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(
+            .Get, .Target { target: "/books" }, 200u16,
+            move fields, std.bytes.of_str("[]"),
+        ))
+
+        let response = http.Client.get("https://api.test/books")?.filter_status_ok()?
+        let types: Vec<str> = []
+        for field in response.headers.entries() {
+            if std.text.eq_ignore_ascii_case(field.name, "content-type") {
+                types.push(std.text.from_utf8_slice(field.value.view_of())?)
+            }
+        }
+        assert types.len() == 1u64
+        let media = httpheaders.parse_content_type(types[0])?
+        assert media.media_type == "application/json"
+        assert media.param("charset") == .Some("utf-8")
+    }
+}

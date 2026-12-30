@@ -1,0 +1,10 @@
+namespace examples
+
+test "read two Link field lines" {
+    let fields: Vec<str> = [
+        "</books>; rel=first",
+        "<?page=2>; rel=\"next last\"; title=\"Books, continued\"",
+    ]
+    assert httpheaders.next_link(fields.view_of())? == .Some("?page=2")
+    assert httpheaders.link_for(fields.view_of(), "first")? == .Some("/books")
+}

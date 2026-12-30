@@ -1,0 +1,8 @@
+namespace examples
+
+test "validate inclusive byte positions" {
+    let field = httpheaders.parse_content_range("bytes 5-9/10")?
+    assert field == .Bytes(5, 9, .Some(10u64))
+    assert field.format()? == "bytes 5-9/10"
+    assert (try httpheaders.parse_content_range("bytes 5-10/10")) is .Err(.InvalidRange)
+}

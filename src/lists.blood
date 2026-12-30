@@ -1,0 +1,139 @@
+namespace httpheaders
+
+/// One RFC 4647 basic range and its preference in thousandths.
+@derive(std.Eq, std.Show)
+pub struct Language {
+    pub range: str,
+    pub quality: u64 = 1000,
+}
+
+priv fn valid_language_tag(raw: [u8]) -> bool {
+    let primary = true
+    let count = 0u64
+    for b in raw {
+        if b == '-' {
+            if count == 0 { return false }
+            count = 0
+            primary = false
+        } else {
+            if !std.text.is_ascii_alpha(b) && (primary || b < '0' || b > '9') { return false }
+            count += 1
+            if count > 8 { return false }
+        }
+    }
+    count != 0
+}
+
+priv fn check_language(value: str) fails { Error } {
+    if value.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+    if value != "*" && !valid_language_tag(value) { fail .InvalidLanguage }
+}
+
+// qvalue = ("0" ["." 0*3DIGIT]) / ("1" ["." 0*3"0"])
+priv fn quality(raw: [u8]) -> u64 fails { Error } {
+    if raw.len() == 0 || raw.len() > 5 || (raw[0] != '0' && raw[0] != '1') { fail .InvalidQuality }
+    if raw.len() > 1 && raw[1] != '.' { fail .InvalidQuality }
+    let q = (raw[0] - 48).to_u64() * 1000
+    let place = 100u64
+    let at = 2u64
+    while at < raw.len() {
+        if raw[at] < '0' || raw[at] > '9' { fail .InvalidQuality }
+        q += (raw[at] - 48).to_u64() * place
+        place /= 10
+        at += 1
+    }
+    if q > 1000 { fail .InvalidQuality }
+    q
+}
+
+/// Parse Accept-Language, keeping source order, duplicate ranges and exclusions.
+/// Skip empty list members. Range spelling is normalized to lowercase.
+pub fn parse_accept_language(value: str) -> Vec<Language> fails { Error } {
+    check_field(value)?
+    let languages: Vec<Language> = []
+    for item in std.text.split_views(value, ",") {
+        let raw: [u8] = std.text.trim_view(item)
+        if raw.len() == 0 { continue }
+        let at = 0u64
+        let range = std.text.ascii_lower_str(read_token(raw, mut at)?)
+        check_language(range)?
+        skip_space(raw, mut at)
+        let weight = 1000u64
+        if at < raw.len() {
+            if raw[at] != ';' { fail .InvalidLanguage }
+            at += 1
+            skip_space(raw, mut at)
+            if at + 2 > raw.len() || (raw[at] != 'q' && raw[at] != 'Q') || raw[at + 1] != '=' {
+                fail .InvalidQuality
+            }
+            weight = quality(raw[at + 2..])?
+        }
+        languages.push(Language { range, quality: weight })
+    }
+    languages
+}
+
+/// Format normalized ranges with the shortest exact weights. Omit q=1.
+pub fn format_accept_language(languages: [Language]) -> str fails { Error } {
+    let out: str = ""
+    for language in languages {
+        check_language(language.range)?
+        if !out.is_empty() { out.push(", ") }
+        out.push(std.text.ascii_lower_str(language.range))
+        let q = language.quality
+        if q > 1000 { fail .InvalidQuality }
+        if q < 1000 {
+            out.push(";q=0")
+            if q != 0 {
+                out.push(".")
+                if q < 100 { out.push("0") }
+                if q < 10 { out.push("0") }
+                let digits = q
+                while digits % 10 == 0 { digits /= 10 }
+                out.push_u64(digits)
+            }
+        }
+        if out.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+    }
+    out
+}
+
+priv fn vary_names(names: [str], formatting: bool) -> Vec<str> fails { Error } {
+    let result: Vec<str> = []
+    let seen = Map.new<str, bool>()
+    let size = 0u64
+    for name in names {
+        if name.len() > MAX_FIELD_BYTES { fail .FieldTooLong }
+        if !valid_token(name) { fail .InvalidVary }
+        let key = std.text.ascii_lower_str(name)
+        if seen.contains(key) { continue }
+        if key == "*" && result.len() != 0 || seen.contains("*") { fail .InvalidVary }
+        // The input field already passed check_field. Only the formatter
+        // pays for inserting a space after each comma.
+        if formatting {
+            if !result.is_empty() { size += 2 }
+            size += key.len()
+            if size > MAX_FIELD_BYTES { fail .FieldTooLong }
+        }
+        seen.insert(key.clone(), true)
+        result.push(key)
+    }
+    result
+}
+
+/// Parse Vary into unique lowercase field names in first-seen order.
+/// A wildcard is represented by ["*"]. Reject mixing it with field names.
+pub fn parse_vary(value: str) -> Vec<str> fails { Error } {
+    check_field(value)?
+    let names: Vec<str> = []
+    for item in std.text.split_views(value, ",") {
+        let name = std.text.trim(item)
+        if !name.is_empty() { names.push(name) }
+    }
+    vary_names(names, false)?
+}
+
+/// Validate and deduplicate field names before joining them.
+pub fn format_vary(names: [str]) -> str fails { Error } {
+    std.text.join(vary_names(names, true)?, ", ")
+}

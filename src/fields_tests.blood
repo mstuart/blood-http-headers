@@ -1,0 +1,63 @@
+namespace httpheaders
+
+test "every field rejects HTTP control bytes other than horizontal tab" {
+    for b in 0u8..=127u8 {
+        if b == 9 || (b >= 32 && b < 127) { continue }
+        let c: str = ""
+        c.push_ascii(std.text.Ascii(b))
+        assert (try parse_content_type("text/plain; x=\"$c\"")) is .Err(.InvalidControl)
+        assert (try parse_content_disposition("inline; name=\"$c\"")) is .Err(.InvalidControl)
+        assert (try parse_cache_control("private$c")) is .Err(.InvalidControl)
+        assert (try parse_vary("accept$c")) is .Err(.InvalidControl)
+        assert (try parse_accept_language("en$c")) is .Err(.InvalidControl)
+        assert (try parse_content_range("bytes */1$c")) is .Err(.InvalidControl)
+        assert (try parse_http_date("Thu, 01 Jan 1970 00:00:00 GMT$c")) is .Err(.InvalidControl)
+        assert (try parse_retry_after("30$c")) is .Err(.InvalidControl)
+    }
+    assert parse_content_type("\ttext/plain; x=\"\t\"")?.param("x") == .Some("\t")
+}
+
+test "changing any one byte of a quoted field still yields a round trip or an error" {
+    let base = "a/b; one=foo; two=\"a;\\\"b\""
+    let accepted = 0u64
+    for i in 0u64..base.len() {
+        for b in 0u8..=127u8 {
+            let value = base[..i].clone()
+            value.push_ascii(std.text.Ascii(b))
+            value.push(base[i + 1..])
+            if (try parse_content_type(value)) is .Ok(media) {
+                accepted += 1
+                assert parse_content_type(media.format()?)? == media
+            }
+        }
+    }
+    assert accepted > 0 && accepted < base.len() * 128
+}
+
+test "non-ASCII characters crossing fixed-position date and range boundaries fail cleanly" {
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT"
+    for i in 0u64..date.len() - 1 {
+        let value = date[..i].clone()
+        value.push("é")
+        value.push(date[i + 2..])
+        assert (try parse_http_date(value)) is .Err(.InvalidDate)
+    }
+    let range = "bytes 0-9/10"
+    for i in 0u64..range.len() - 1 {
+        let value = range[..i].clone()
+        value.push("é")
+        value.push(range[i + 2..])
+        assert (try parse_content_range(value)) is .Err(.InvalidRange)
+    }
+}
+
+test "output limits cover normalization and quoting" {
+    let long = std.text.repeat("a", MAX_FIELD_BYTES)
+    let media = ContentType { media_type: "a/b", params: [Parameter { name: "x", value: long.clone() }] }
+    assert (try media.format()) is .Err(.FieldTooLong)
+    let cache = CacheControl { directives: [Directive { name: "x", value: .Some(long.clone()) }] }
+    assert (try cache.format()) is .Err(.FieldTooLong)
+    assert (try format_vary(["cookie", long.clone()])) is .Err(.FieldTooLong)
+    let languages = parse_accept_language(std.text.repeat("en,", 5000))?
+    assert (try format_accept_language(languages)) is .Err(.FieldTooLong)
+}

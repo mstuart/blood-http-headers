@@ -1,0 +1,13 @@
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <title>Blood HTTP Headers</title>
+  <rect fill="#007660" height="32" rx="8" width="32" />
+  <g
+    fill="none"
+    stroke="white"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-width="2"
+  >
+    <path d="M7 9h18M7 16h18M7 23h18M14 7v4m0 3v4m0 3v4" />
+  </g>
+</svg>

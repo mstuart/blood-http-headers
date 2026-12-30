@@ -1,0 +1,60 @@
+namespace httpheaders
+
+test "Accept-Language preserves preferred order, exclusions and repeated ranges" {
+    let languages = parse_accept_language(" , EN-us ; Q=0.800,,zh-Hant-TW, *;q=0., en-us;q=0.01, ")?
+    assert languages.len() == 4
+    assert languages[0] == Language { range: "en-us", quality: 800 }
+    assert languages[1] == Language { range: "zh-hant-tw" }
+    assert languages[2] == Language { range: "*", quality: 0 }
+    assert languages[3] == Language { range: "en-us", quality: 10 }
+    assert format_accept_language(languages)? == "en-us;q=0.8, zh-hant-tw, *;q=0, en-us;q=0.01"
+    assert parse_accept_language(" ,\t,")?.is_empty()
+    assert parse_accept_language("es-419;q=1.000")?[0].quality == 1000
+    assert parse_accept_language("de;q=1.")?[0].quality == 1000
+}
+
+test "Accept-Language round-trips every allowed quality" {
+    for q in 0u64..=1000u64 {
+        let header = format_accept_language([Language { range: "EN", quality: q }])?
+        assert parse_accept_language(header)?[0] == Language { range: "en", quality: q }
+    }
+}
+
+test "Accept-Language rejects malformed ranges and invalid q syntax" {
+    for bad in ["-", "en-", "e--n", "en-*", "*-us", "12", "a_b", "abcdefghz", "a-123456789",
+        "en;q=", "en;q=.9", "en;q=0.0000", "en;q=1.001", "en;q=-0", "en;q=00", "en;q=2", "en;q=0.1a",
+        "en;q=0.1;q=0.2", "en;q =0", "en;x=1", "en,fr\n", "en fr", "en;"] {
+        assert (try parse_accept_language(bad)) is .Err(_)
+    }
+    assert (try format_accept_language([Language { range: "en", quality: 1001 }])) is .Err(.InvalidQuality)
+    assert (try format_accept_language([Language { range: "a,b" }])) is .Err(.InvalidLanguage)
+}
+
+test "Vary deduplicates case-insensitively in stable order" {
+    let names = parse_vary(" Content-Type, ,X-Device, content-TYPE, ACCEPT-ENCODING,\t")?
+    assert names.len() == 3
+    assert names[1] == "x-device"
+    assert format_vary(names)? == "content-type, x-device, accept-encoding"
+    assert format_vary(["Foo", "FOO", "bar"])? == "foo, bar"
+    assert format_vary(parse_vary("*,*")?)? == "*"
+    assert parse_vary(" ,\t")?.is_empty()
+    assert format_vary([])? == ""
+}
+
+test "Vary applies input and formatted byte limits independently" {
+    let name = std.text.repeat("a", MAX_FIELD_BYTES - 2)
+    let names = parse_vary("$name,b")?
+    assert names.len() == 2
+    assert (try format_vary(names)) is .Err(.FieldTooLong)
+    assert (try parse_vary("$name, b")) is .Err(.FieldTooLong)
+    let shorter = std.text.repeat("a", MAX_FIELD_BYTES - 3)
+    assert format_vary(parse_vary("$shorter,b")?)?.len() == MAX_FIELD_BYTES
+}
+
+test "Vary rejects wildcard mixtures and non-token field names" {
+    for bad in ["*,Accept", "foo, *", "x y", "a:b", "foo, bar\n", "Acépt", "X=Y"] {
+        assert (try parse_vary(bad)) is .Err(_)
+    }
+    assert (try format_vary(["accept, origin"])) is .Err(.InvalidVary)
+    assert (try format_vary([""])) is .Err(.InvalidVary)
+}

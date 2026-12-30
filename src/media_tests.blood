@@ -1,0 +1,90 @@
+namespace httpheaders
+
+test "Content-Type separates quoted delimiters and preserves values and order" {
+    let media = parse_content_type(" \tText/Plain ; Charset=\"UTF-8\"; X=\"a;b=c,\\\"\\\\é\"; empty=\"\" \t")?
+    assert media.media_type == "text/plain"
+    assert media.param("CHARSET") == .Some("UTF-8")
+    assert media.param("x") == .Some("a;b=c,\"\\é")
+    assert media.param("empty") == .Some("")
+    assert media.param("absent") == .None
+    assert media.params.len() == 3
+    assert media.format()? == "text/plain; charset=UTF-8; x=\"a;b=c,\\\"\\\\é\"; empty=\"\""
+    assert parse_content_type(media.format()?)? == media
+    assert parse_content_type("application/problem+json")?.params.len() == 0
+}
+
+test "Content-Type skips empty parameter slots while Content-Disposition rejects them" {
+    let media = parse_content_type("text/plain; ; charset=UTF-8;;\t; x=one;  ")?
+    assert media.format()? == "text/plain; charset=UTF-8; x=one"
+    assert parse_content_type("a/b;")?.params.is_empty()
+    assert (try parse_content_type("a/b; x=one;; X=two")) is .Err(.DuplicateParameter)
+    assert (try parse_content_disposition("attachment;")) is .Err(_)
+    assert (try parse_content_disposition("attachment; ; filename=name")) is .Err(_)
+}
+
+test "Content-Type rejects ambiguous, malformed and injected values" {
+    let duplicate = "a/b; charset=one; Charset=two"
+    assert (try parse_content_type(duplicate)) is .Err(.DuplicateParameter)
+    for bad in ["", "*/*", "text/*", "text", "text/", "text/é", "/json", "text /plain",
+        "text/plain, a/b", "a/b; name", "a/b; x=", "a/b; x =y", "a/b; x= y",
+        "a/b; x=\"a", "a/b; x=\"a\\", "a/b; x=\"a\"z", "a/b\r\n", "a/b; x=\"a\r\nB: c\""] {
+        assert (try parse_content_type(bad)) is .Err(_)
+    }
+}
+
+test "manual media records cannot introduce a second field or extra parameters" {
+    let media = ContentType { media_type: "Application/JSON" }
+    media.params.push(Parameter { name: "Foo", value: "a=b" })
+    assert media.format()? == "application/json; foo=\"a=b\""
+    media.params.push(Parameter { name: "foo", value: "two" })
+    assert (try media.format()) is .Err(.DuplicateParameter)
+    media.params[1].name = "new"
+    media.params[1].value = "line\nbreak"
+    assert (try media.format()) is .Err(.InvalidControl)
+    media.params[1].name = "x; y"
+    assert (try media.format()) is .Err(.InvalidToken)
+    media.media_type = "a/b; x=y"
+    assert (try media.format()) is .Err(.InvalidMediaType)
+}
+
+test "Content-Disposition prefers extended filenames independently of order" {
+    let value = "Attachment; FILENAME* = utf-8'fr-CA'caf%c3%a9+%20%25; filename = fallback.txt"
+    let d = parse_content_disposition(value)?
+    assert d.kind == "attachment"
+    assert d.param("FILENAME") == .Some("fallback.txt")
+    assert d.filename()? == .Some("café+ %")
+    assert parse_content_disposition(d.format()?)? == d
+    let other = parse_content_disposition("inline; filename=old; filename*=UTF-8''new")?
+    assert other.filename()? == .Some("new")
+    assert parse_content_disposition("inline")?.filename()? == .None
+    assert parse_content_disposition("inline; filename=\"\"")?.filename()? == .Some("")
+}
+
+test "Content-Disposition rejects malformed extended filenames even with a fallback" {
+    for bad in ["\"UTF-8''file\"", "utf8''file", "ISO-8859-1''%FF", "UTF-8'path", "UTF-8'en--GB'name",
+        "UTF-8''%", "UTF-8''%2", "UTF-8''%GG", "UTF-8''a*b", "UTF-8''a'b", "UTF-8''%C0%80",
+        "UTF-8''%F0%80", "UTF-8''%00", "UTF-8''%7F", "UTF-8''%0D%0A", "UTF-8''%C2%80"] {
+        assert (try parse_content_disposition("attachment; filename=a; filename*=$bad")) is .Err(_)
+    }
+    assert (try parse_content_disposition("inline; filename*0=part")) is .Err(.InvalidFilename)
+    assert (try parse_content_disposition("inline; filename=x; Filename=y")) is .Err(.DuplicateParameter)
+}
+
+test "attachment emits quoted ASCII or UTF-8 and round-trips unusual names" {
+    assert attachment("a;b \"c\"")? == "attachment; filename=\"a;b \\\"c\\\"\""
+    assert attachment("café +%*.txt")? == "attachment; filename*=UTF-8''caf%C3%A9%20+%25%2A.txt"
+    for name in ["résumé.pdf", "😸.jpg", "a,b; c.txt", "a'b.txt", "a\"b", "é'abc", "é+%2F"] {
+        assert parse_content_disposition(attachment(name)?)?.filename()? == .Some(name.clone())
+    }
+    for bad in ["", ".", "..", "dir/a", "dir\\a", "C:abc", "line\nbreak", "\t"] {
+        assert (try attachment(bad)) is .Err(.InvalidFilename)
+    }
+}
+
+test "field byte limits apply to raw input and escaped output" {
+    let near = std.text.repeat("x", MAX_FIELD_BYTES - 2)
+    assert parse_content_type("a/$near")?.format()?.len() == MAX_FIELD_BYTES
+    assert (try parse_content_type("a/${near}x")) is .Err(.FieldTooLong)
+    assert (try attachment(near)) is .Err(.FieldTooLong)
+    assert (try attachment(std.text.repeat("é", 3000))) is .Err(.FieldTooLong)
+}

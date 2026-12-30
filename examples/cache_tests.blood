@@ -1,0 +1,9 @@
+namespace examples
+
+test "read cache directives and normalize Vary" {
+    let cache = httpheaders.parse_cache_control("public, max-age=300")?
+    assert cache.has("public")
+    assert cache.max_age()? == .Some(300u64)
+    let names = httpheaders.parse_vary("Accept-Language, ACCEPT-language")?
+    assert httpheaders.format_vary(names.view_of())? == "accept-language"
+}
