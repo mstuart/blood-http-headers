@@ -1,0 +1,8 @@
+namespace examples
+
+test "distinguish an absent charset from conflicting declarations" {
+    let media = httpheaders.parse_content_type("text/plain")?
+    assert media.param("charset") == .None
+    let field = "text/plain; charset=utf-8; Charset=us-ascii"
+    assert (try httpheaders.parse_content_type(field)) is .Err(.DuplicateParameter)
+}

@@ -1,43 +1,31 @@
 # Get started
 
-Read and write HTTP field values in Blood. Handle media types, download filenames, language preferences, cache directives, byte ranges, retry delays, and Web Links.
-
-<!-- download -->
-
-## Verify the package
-
-Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. The package has no dependencies and requests no capabilities.
-
-Run the following commands from the library root.
-
-```sh
-blood check --frozen --offline
-blood test --engine native --frozen --offline
-```
+Read a quoted parameter from a `Content-Type` field. The example uses an in-memory string, so you can test the parser without an HTTP client.
 
 ## Install in an application
 
-Use a Git checkout of `blood-http-headers`. If you extracted a source archive, initialize a repository in that directory first.
+Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. The first install needs access to GitHub. The `httpheaders` package requests no capabilities and has no dependencies.
+
+For a new project, run these commands in a directory outside any existing Blood workspace.
 
 ```sh
-git init -b main
-git add -- src package.blood package.lock LICENSE
-git commit -m "Import blood-http-headers 0.1.0"
+blood new examples --lib
+cd examples
+git init -q
 ```
 
-From the root of your Blood application, point `lib` at that checkout and pin its current commit. Use an absolute path without spaces in the file URL.
+From the directory containing `package.blood`, add the pinned library and check the dependency.
 
 ```sh
-lib=/absolute/path/to/blood-http-headers
-blood pkg add "file://$lib" --name=httpheaders --rev="$(git -C "$lib" rev-parse HEAD)"
+blood pkg add https://github.com/mstuart/blood-http-headers.git --name=httpheaders --rev=d817634869255321c97abeb8ae2743d341296df0
 blood check --frozen
 ```
 
-For a shared project, replace `file://$lib` with a Git URL that every contributor and CI runner can fetch. The remote must contain the pinned commit. Commit `package.blood` and `package.lock` together.
+Commit `package.blood` and `package.lock` together so other builds use the same revision.
 
 ## Read quoted parameters
 
-Save this test as `media_tests.blood` in the source directory of a package named `examples`. If your package has a different name, change the namespace to match.
+Save this test as `media_tests.blood` next to `lib.blood`. In an existing package, put the test in its source directory and change `namespace examples` to your package name.
 
 ```blood
 namespace examples
@@ -51,12 +39,42 @@ test "read quoted parameters" {
 }
 ```
 
-Run `blood test --engine native --frozen`. The last assertion checks that a semicolon inside a quoted string stays in the title.
+Run the tests from the project root.
+
+```sh
+blood test --engine native --frozen
+```
+
+The parser lowercases `Text/Plain` and the parameter names. It preserves `UTF-8` and treats `notes; draft` as one value. Try [an absent or duplicated charset](guide.md#read-media-parameters) to see when the parser returns an error.
+
+## Run all examples
+
+You can run the [example project](https://github.com/mstuart/blood-http-headers/tree/main/examples) with its own `package.blood`. Extract the example ZIP into an empty directory and run these commands there. Git needs access to GitHub for the first install.
+
+<!-- examples -->
+
+```sh
+git init -q
+blood pkg lock
+blood check --frozen
+blood test --engine native --frozen
+```
+
+Expect `passed=9` and `failed=0`. Once the dependencies are cached, rerun the tests with `blood test --engine native --frozen --offline`.
+
+## Verify the package
+
+To run the library tests separately, extract the source archive and open its root directory.
+
+<!-- download -->
+
+```sh
+blood check --frozen --offline
+blood test --engine native --frozen --offline
+```
 
 ## Run the client example
 
-From the library root, run `bash scripts/check-examples.sh`. The script creates a temporary application, pins the current library source, and runs the examples with Blood’s official `http` package. The first run needs access to the official package repository. The tests use a stub and send no HTTP requests to an API.
+Run `bash scripts/check-examples.sh` from the extracted source directory. The script creates a temporary project with Blood's official `http` package and needs Git access to fetch it. The [client test](guide.md#read-a-response) checks that a stub response has exactly one `Content-Type` value.
 
-The client example checks that the response contains exactly one `Content-Type` value before parsing it. The HTTP package and its capabilities belong to the example application.
-
-Read the [field guide](guide.md) for HTTP integration and the [API reference](api.md) for limits and errors.
+See the [API reference](api.md) for field limits and return types.

@@ -53,6 +53,19 @@ test "read quoted parameters" {
 }
 ```
 
+A field with no `charset` parameter is valid. Decide whether your endpoint permits an unspecified charset. If the sender includes the parameter twice, reject the ambiguous field before decoding the body.
+
+```blood
+namespace examples
+
+test "distinguish an absent charset from conflicting declarations" {
+    let media = httpheaders.parse_content_type("text/plain")?
+    assert media.param("charset") == .None
+    let field = "text/plain; charset=utf-8; Charset=us-ascii"
+    assert (try httpheaders.parse_content_type(field)) is .Err(.DuplicateParameter)
+}
+```
+
 When writing a response, `media.format()?` quotes and escapes parameter values as needed. It can change casing, whitespace, and quoting. Keep the original bytes for any signature check.
 
 ## Send a download name
@@ -70,7 +83,7 @@ test "round-trip a Unicode filename" {
 }
 ```
 
-When both forms occur, `filename()` prefers `filename*`. A malformed extended value fails parsing even if a plain fallback exists. Treat incoming names as display metadata. Generate a storage key locally and enforce your own extension and filesystem rules.
+When both `filename` and `filename*` occur, `filename()` prefers `filename*`. A malformed extended value fails parsing even if a plain fallback exists. Treat incoming names as display metadata. Generate a storage key locally and enforce your own extension and filesystem rules.
 
 ## Follow repeated links
 
@@ -89,11 +102,11 @@ test "read two Link field lines" {
 }
 ```
 
-The returned target can be relative. Resolve it against the response URL, validate the resulting origin, and check redirect policy before attaching credentials.
+`next_link` returns `.None` when no unanchored link matches. If two match, the lookup fails with `.InvalidLink`. Stop pagination on either outcome and report malformed input separately. The returned target can be relative. Resolve it against the response URL, validate the resulting origin, and check redirect policy before attaching credentials.
 
 ## Respect retry delays
 
-A server can supply a delay in seconds or an absolute HTTP date. Pass the current Unix time in seconds to `delay`. Expired dates return zero. Cap the result against your retry budget before converting to milliseconds.
+A server can supply a delay in seconds or an absolute HTTP date. Pass the current Unix time in seconds to `delay`. Only retry an operation you know is safe to repeat. Expired dates return zero. Cap the result against your retry budget before converting to milliseconds.
 
 ```blood
 namespace examples

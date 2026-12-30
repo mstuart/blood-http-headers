@@ -4,7 +4,7 @@ Use the `httpheaders` namespace. Parsers and formatters can fail with `httpheade
 
 ## Media types
 
-`parse_content_type(value: str)` returns `ContentType`. It accepts a concrete media type, lowercases the type and subtype, and rejects wildcard components. Parameters require `name=value` without whitespace around the equals sign. Empty parameter slots are skipped.
+`parse_content_type(value: str)` returns `ContentType`. It accepts a concrete media type, lowercases the type and subtype, and rejects wildcard components. Parameters require `name=value` without whitespace around the equals sign. The parser skips empty parameter slots. Repeating a name, even with different casing, fails with `DuplicateParameter`. A missing name returns `.None` from `param`.
 
 | Member                   | Result                                                                                                           |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
@@ -15,7 +15,7 @@ Use the `httpheaders` namespace. Parsers and formatters can fail with `httpheade
 
 ## Content disposition
 
-`parse_content_disposition(value: str)` returns `ContentDisposition` with a lowercase `kind: str` and `params: Vec<Parameter>`. It supports the same `param` and `format` methods as `ContentType`. Duplicate names fail case-insensitively. Spaces around the equals sign are accepted.
+`parse_content_disposition(value: str)` returns `ContentDisposition` with a lowercase `kind: str` and `params: Vec<Parameter>`. It supports the same `param` and `format` methods as `ContentType`. Every semicolon must introduce a parameter. Duplicate names fail case-insensitively. Spaces around the equals sign are accepted.
 
 - `filename()?` returns `Option<str>`. It decodes a UTF-8 `filename*` first, then uses `filename` if the extended parameter is absent. It rejects invalid escapes, unsupported charsets, and control characters. It can return a path supplied by the peer.
 - `param("filename*")` preserves the charset, optional language component, and encoded bytes. The language check covers subtag shape only.
@@ -26,7 +26,7 @@ Use the `httpheaders` namespace. Parsers and formatters can fail with `httpheade
 | Call                                      | Result                                                                                                            |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `parse_links(values: [str])?`             | `Vec<Link>` in wire order across all supplied lines.                                                              |
-| `link_for(values: [str], relation: str)?` | The single unanchored target as `Option<str>`. Ambiguous matches fail.                                            |
+| `link_for(values: [str], relation: str)?` | `.Some(target)` for one unanchored match, `.None` for zero, or `InvalidLink` for more.                            |
 | `next_link(values: [str])?`               | The same lookup for `next`.                                                                                       |
 | `link.has_rel(relation: str)`             | A `bool` for a whole relation name, compared without ASCII case sensitivity. This method includes anchored links. |
 
@@ -79,9 +79,11 @@ The parser rejects duplicate directive names, missing required lifetimes, overfl
 - `MAX_FIELD_BYTES` is 16,384. The limit applies to each input and each formatted output independently. Quoting or adding spaces can make an output larger.
 - Fields reject ASCII controls except horizontal tab, and reject DEL. Individual grammars can further restrict tabs.
 - Link parsing allows 256 lines, 65,536 total bytes, and 256 links. All failures during Link parsing map to `InvalidLink`.
-- Supply field values as UTF-8 strings. The application decides whether to reject a missing or repeated field before parsing.
+- Supply field values as UTF-8 strings. Check the number of field lines before decoding a single-valued field. Pass all `Link` lines to one lookup so it can detect ambiguous matches.
 
 ## Errors
+
+`httpheaders.Error` omits the original field value. Log the error variant and field name if the value could contain private data.
 
 | `httpheaders.Error`                                | Check                                                                     |
 | -------------------------------------------------- | ------------------------------------------------------------------------- |
