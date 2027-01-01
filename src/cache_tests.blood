@@ -54,3 +54,38 @@ test "Cache-Control validates manually constructed directives" {
     cache.directives[1].value = .Some("ok\r\nEvil: nope")
     assert (try cache.format()) is .Err(.InvalidControl)
 }
+
+test "repeated Cache-Control lines share duplicate detection but never quoted strings" {
+    let cc = parse_cache_control_lines(["", "private=\"A,B\"", "max-age=0, ", "x=\"c,d\""])?
+    assert cc.format()? == "private=\"A,B\", max-age=0, x=\"c,d\""
+    assert (try parse_cache_control_lines(["MAX-AGE=10", "max-age=20"])) is .Err(.InvalidCacheControl)
+    assert (try parse_cache_control_lines(["x=\"start", "end\""])) is .Err(.InvalidQuotedString)
+    assert (try parse_cache_control_lines(["", ","])) is .Err(.InvalidCacheControl)
+    assert (try parse_cache_control_lines(["public", "x\n"])) is .Err(.InvalidControl)
+}
+
+test "typed seconds distinguish zero, missing and optional max-stale limits" {
+    let cc = parse_cache_control("min-fresh=0, s-maxage=90, stale-if-error=\"15\", stale-while-revalidate=2")?
+    assert cc.delta_seconds("MIN-FRESH")? == .Some(0)
+    assert cc.delta_seconds("s-maxage")? == .Some(90)
+    assert cc.delta_seconds("stale-while-revalidate")? == .Some(2)
+    assert cc.delta_seconds("stale-if-error")? == .Some(15)
+    assert cc.max_age()?.is_none()
+    assert (try cc.delta_seconds("max-stale")) is .Err(.InvalidCacheControl)
+    assert cc.max_stale()? == .Absent
+    assert parse_cache_control("max-stale")?.max_stale()? == .Unlimited
+    assert parse_cache_control("MAX-STALE=0")?.max_stale()? == .Seconds(0)
+    let manual = CacheControl { directives: [Directive { name: "max-stale" }, Directive { name: "MAX-STALE" }] }
+    assert (try manual.max_stale()) is .Err(.InvalidCacheControl)
+}
+
+test "field scope checks match complete names and validate the entire list" {
+    let cc = parse_cache_control("private, no-cache=\"X-One, X-Two\"")?
+    assert cc.applies_to("PRIVATE", "x-three")?
+    assert cc.applies_to("No-Cache", "X-TWO")?
+    assert !cc.applies_to("no-cache", "X-T")?
+    assert !parse_cache_control("public")?.applies_to("private", "X")?
+    assert (try cc.applies_to("private", "a b")) is .Err(.InvalidCacheControl)
+    cc.directives[1].value = .Some("X-One, bad key")
+    assert (try cc.applies_to("no-cache", "x-one")) is .Err(.InvalidCacheControl)
+}

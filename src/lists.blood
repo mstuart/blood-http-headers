@@ -137,3 +137,44 @@ pub fn parse_vary(value: str) -> Vec<str> fails { Error } {
 pub fn format_vary(names: [str]) -> str fails { Error } {
     std.text.join(vary_names(names, true)?, ", ")
 }
+
+// Reserve one comma per boundary, even for empty field lines.
+priv fn check_list_size(lines: [str]) fails { Error } {
+    if lines.is_empty() { return }
+    if lines.len() - 1 > MAX_FIELD_BYTES { fail .FieldTooLong }
+    let remaining = MAX_FIELD_BYTES - (lines.len() - 1)
+    for line in lines {
+        if line.len() > remaining { fail .FieldTooLong }
+        remaining -= line.len()
+    }
+}
+
+/// Combine repeated Accept-Language lines in wire order, retaining exclusions.
+pub fn parse_accept_language_lines(lines: [str]) -> Vec<Language> fails { Error } {
+    check_list_size(lines)?
+    parse_accept_language(join_lines(lines))?
+}
+
+/// Deduplicate repeated Vary lines and check wildcard conflicts across them.
+pub fn parse_vary_lines(lines: [str]) -> Vec<str> fails { Error } {
+    check_list_size(lines)?
+    parse_vary(join_lines(lines))?
+}
+
+/// Extend Vary without losing existing dimensions or narrowing an existing wildcard.
+pub fn merge_vary(lines: [str], fields: [str]) -> str fails { Error } {
+    let names = parse_vary_lines(lines)?
+    let extra = vary_names(fields, true)?
+    if (!names.is_empty() && names[0] == "*") || (!extra.is_empty() && extra[0] == "*") { return "*" }
+    for field in extra { names.push(field.clone()) }
+    format_vary(names)?
+}
+
+priv fn join_lines(lines: [str]) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push(",") }
+        out.push(lines[i])
+    }
+    out
+}

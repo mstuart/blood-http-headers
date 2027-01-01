@@ -58,3 +58,26 @@ test "Vary rejects wildcard mixtures and non-token field names" {
     assert (try format_vary(["accept, origin"])) is .Err(.InvalidVary)
     assert (try format_vary([""])) is .Err(.InvalidVary)
 }
+
+test "repeated language fields preserve wire order, duplicate ranges and exclusions" {
+    assert parse_accept_language_lines(["EN", "", "en;q=0, *;q=0.1"])? == parse_accept_language("en,en;q=0,*;q=0.1")?
+    assert (try parse_accept_language_lines(["en", "xx;q=2"])) is .Err(.InvalidQuality)
+    assert parse_accept_language_lines([])?.is_empty()
+}
+
+test "Vary merging respects existing wildcard, order and cross-line conflicts" {
+    assert parse_vary_lines(["X, y", "x,Y,Z"])? == ["x", "y", "z"]
+    assert merge_vary(["x", "Y"], ["y", "Origin"])? == "x, y, origin"
+    assert merge_vary(["*"], ["Origin"])? == "*"
+    assert merge_vary(["X"], ["*"])? == "*"
+    assert (try merge_vary(["*"], ["x y"])) is .Err(.InvalidVary)
+    assert (try parse_vary_lines(["Origin", "*"])) is .Err(.InvalidVary)
+}
+
+test "combined fields count each inserted separator against the byte limit" {
+    let spaces = std.text.repeat(" ", MAX_FIELD_BYTES - 2)
+    assert parse_vary_lines([spaces.clone(), "x"])? == ["x"]
+    assert (try parse_vary_lines([spaces.clone(), "xy"])) is .Err(.FieldTooLong)
+    assert (try parse_cache_control_lines([spaces.clone(), "xy"])) is .Err(.FieldTooLong)
+    assert (try parse_accept_language_lines([spaces, "en"])) is .Err(.FieldTooLong)
+}

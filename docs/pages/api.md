@@ -68,13 +68,25 @@ Dates use the [IMF-fixdate](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.7
 
 The parser rejects duplicate directive names, missing required lifetimes, overflowing seconds, and arguments on recognized flags such as `no-store`. It validates common directive syntax without deciding whether a response can be cached.
 
+Use `parse_cache_control_lines(lines: [str])?` for repeated fields. Empty list members are ignored. A quoted argument must close within its own line. Duplicate directives across lines and inputs containing no directives fail.
+
+- `delta_seconds(name)?` reads an optional `u64` for max-age, s-maxage, min-fresh, stale-while-revalidate or stale-if-error. Other names fail.
+- `max_stale()?` returns `MaxStale.Absent`, `.Unlimited` for a bare flag or `.Seconds(n)` for an explicit limit, including zero.
+- `applies_to(directive, field)?` checks whether private or no-cache covers a field. A bare directive covers every field. A qualified list matches whole names without regard to ASCII case.
+
 ## Languages and Vary
 
 `parse_accept_language(value: str)?` returns `Vec<Language>` in source order with duplicates and exclusions intact. A `Language` holds a lowercase basic `range: str` or `*` and a `quality: u64` from 0 through 1,000. The default is 1,000. `format_accept_language(languages: [Language])?` returns a string with exact decimal weights and omits the default weight.
 
 `parse_vary(value: str)?` returns `Vec<str>` with lowercase, unique names in first-seen order. `format_vary(names: [str])?` validates, deduplicates, and joins the names. Both reject mixing `*` with a named field. Both list parsers skip empty members.
 
+Use `parse_accept_language_lines(lines)?` or `parse_vary_lines(lines)?` with a slice of field values in wire order. Language ranges retain duplicates. Vary names deduplicate across all lines.
+
+`merge_vary(lines, fields)?` appends field names to existing Vary lines and returns a formatted string. A standalone wildcard on either side covers all fields. Each side must be valid independently. A mixture such as `["*", "Origin"]` on one side fails.
+
 ## Limits
+
+- For these three repeated-field parsers the combined value, including one comma between lines, must fit in `MAX_FIELD_BYTES`. An empty line still costs a separator when adjacent to another line.
 
 - `MAX_FIELD_BYTES` is 16,384. The limit applies to each input and each formatted output independently. Quoting or adding spaces can make an output larger.
 - Fields reject ASCII controls except horizontal tab, and reject DEL. Individual grammars can further restrict tabs.

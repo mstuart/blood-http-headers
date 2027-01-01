@@ -32,15 +32,58 @@ pub fn CacheControl.value(cache: CacheControl, name: str) -> Option<str> {
 
 /// Read max-age in seconds. Reject duplicate or malformed manual entries.
 pub fn CacheControl.max_age(cache: CacheControl) -> Option<u64> fails { Error } {
-    let age: Option<u64> = .None
+    cache.delta_seconds("max-age")?
+}
+
+priv fn argument(cache: CacheControl, name: str) -> Option<Option<str>> fails { Error } {
+    let result: Option<Option<str>> = .None
     for item in cache.directives {
-        if !item.name.eq_ignore_ascii_case("max-age") { continue }
-        if age is .Some(_) { fail .InvalidCacheControl }
-        let .Some(value) = item.value else { fail .InvalidCacheControl }
-        check_field(value)?
-        age = .Some(decimal(value, .InvalidCacheControl)?)
+        if !item.name.eq_ignore_ascii_case(name) { continue }
+        if result.is_some() { fail .InvalidCacheControl }
+        if item.value is .Some(value) { check_field(value)? }
+        result = .Some(item.value.clone())
     }
-    age
+    result
+}
+
+priv fn timed(name: str) -> bool {
+    name == "max-age" || name == "s-maxage" || name == "min-fresh" ||
+        name == "stale-while-revalidate" || name == "stale-if-error"
+}
+
+/// Read any recognized directive that requires a numeric duration.
+pub fn CacheControl.delta_seconds(cache: CacheControl, name: str) -> Option<u64> fails { Error } {
+    check_field(name)?
+    let key = std.text.ascii_lower_str(name)
+    if !timed(key) { fail .InvalidCacheControl }
+    let .Some(arg) = argument(cache, key)? else { return .None }
+    let .Some(value) = arg else { fail .InvalidCacheControl }
+    .Some(decimal(value, .InvalidCacheControl)?)
+}
+
+@derive(Copy, Eq, Show)
+pub enum MaxStale { Absent, Unlimited, Seconds(u64) }
+
+/// Preserve the distinction between a missing directive, a flag and a zero limit.
+pub fn CacheControl.max_stale(cache: CacheControl) -> MaxStale fails { Error } {
+    let .Some(arg) = argument(cache, "max-stale")? else { return .Absent }
+    let .Some(value) = arg else { return .Unlimited }
+    .Seconds(decimal(value, .InvalidCacheControl)?)
+}
+
+/// Does private or no-cache apply to a particular field? An unqualified flag applies to all.
+pub fn CacheControl.applies_to(cache: CacheControl, directive: str, field: str) -> bool fails { Error } {
+    check_field(directive)?
+    check_field(field)?
+    let key = std.text.ascii_lower_str(directive)
+    if !field_list(key) || !valid_token(field) { fail .InvalidCacheControl }
+    let .Some(arg) = argument(cache, key)? else { return false }
+    let .Some(value) = arg else { return true }
+    check_directive(key, arg)?
+    for part in std.text.split_views(value, ",") {
+        if std.text.trim_view(part).eq_ignore_ascii_case(field) { return true }
+    }
+    false
 }
 
 priv fn field_list(name: str) -> bool {
@@ -48,8 +91,7 @@ priv fn field_list(name: str) -> bool {
 }
 
 priv fn check_directive(name: str, arg: Option<str>) fails { Error } {
-    let seconds = name == "max-age" || name == "s-maxage" || name == "min-fresh" ||
-        name == "stale-while-revalidate" || name == "stale-if-error"
+    let seconds = timed(name)
     let .Some(value) = arg else {
         if seconds { fail .InvalidCacheControl }
         return
@@ -72,9 +114,28 @@ priv fn check_directive(name: str, arg: Option<str>) fails { Error } {
 /// one of several conflicting cache lifetimes. Unknown extensions are retained.
 pub fn parse_cache_control(value: str) -> CacheControl fails { Error } {
     check_field(value)?
-    let raw: [u8] = value
     let cache = CacheControl {}
-    let seen = Map.new<str, bool>()
+    let seen = Set.new<str>()
+    read_directives(value, mut cache, mut seen)?
+    if cache.directives.is_empty() { fail .InvalidCacheControl }
+    cache
+}
+
+/// Parse each line separately so an unfinished quote cannot consume the next line.
+pub fn parse_cache_control_lines(lines: [str]) -> CacheControl fails { Error } {
+    check_list_size(lines)?
+    let cache = CacheControl {}
+    let seen = Set.new<str>()
+    for line in lines {
+        check_field(line)?
+        read_directives(line, mut cache, mut seen)?
+    }
+    if cache.directives.is_empty() { fail .InvalidCacheControl }
+    cache
+}
+
+priv fn read_directives(value: str, mut cache: CacheControl, mut seen: Set<str>) fails { Error } {
+    let raw: [u8] = value
     let at = 0u64
     while at < raw.len() {
         skip_space(raw, mut at)
@@ -84,8 +145,7 @@ pub fn parse_cache_control(value: str) -> CacheControl fails { Error } {
             continue
         }
         let name = std.text.ascii_lower_str(read_token(raw, mut at)?)
-        if seen.contains(name) { fail .InvalidCacheControl }
-        seen.insert(name.clone(), true)
+        if !seen.insert(name.clone()) { fail .InvalidCacheControl }
         let arg: Option<str> = .None
         if at < raw.len() && raw[at] == '=' {
             at += 1
@@ -96,8 +156,6 @@ pub fn parse_cache_control(value: str) -> CacheControl fails { Error } {
         skip_space(raw, mut at)
         if at < raw.len() && raw[at] != ',' { fail .InvalidCacheControl }
     }
-    if cache.directives.is_empty() { fail .InvalidCacheControl }
-    cache
 }
 
 /// Validate directives and format field-name lists as quoted strings.
